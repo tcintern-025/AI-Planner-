@@ -16,8 +16,7 @@ The LangChain workflow is identical to the CLI version:
 """
 
 import streamlit as st
-from prompts import PROMPTS
-from model import chat_model
+from chains import CHAINS
 
 
 # Each mode maps to:
@@ -106,17 +105,19 @@ MODES = {
 }
 
 
-def run_coaching_workflow(prompt_key: str, user_data: dict) -> str:
-    """Same two-step LangChain workflow used in main.py (the CLI version)."""
-    template = PROMPTS[prompt_key]
+def stream_chain(prompt_key: str, user_data: dict):
+    """
+    Runs the LCEL chain with .stream() instead of .invoke().
 
-    # Step 1: PromptTemplate.invoke() fills {placeholders} with user_data
-    formatted_prompt = template.invoke(user_data)
-
-    # Step 2: chat_model.invoke() sends the formatted prompt to the LLM
-    response = chat_model.invoke(formatted_prompt)
-
-    return response.content
+    .invoke() waits for the FULL response before returning anything.
+    .stream() yields the response piece by piece as the model generates
+    it, which is why chat apps feel like they're "typing" the answer.
+    Every LCEL chain gets this for free - no extra code needed beyond
+    building the chain with `|` in chains.py.
+    """
+    chain = CHAINS[prompt_key]
+    for chunk in chain.stream(user_data):
+        yield chunk
 
 
 def main():
@@ -145,15 +146,13 @@ def main():
             st.warning("Please fill in at least one field before submitting.")
             return
 
-        with st.spinner("Thinking through your situation..."):
-            try:
-                ai_response = run_coaching_workflow(mode["prompt_key"], user_data)
-            except Exception as error:
-                st.error(f"Something went wrong calling the model: {error}")
-                return
-
         st.markdown("### Your AI Coach")
-        st.write(ai_response)
+        try:
+            # st.write_stream consumes our generator chunk by chunk and
+            # renders it live, word by word, as it arrives.
+            st.write_stream(stream_chain(mode["prompt_key"], user_data))
+        except Exception as error:
+            st.error(f"Something went wrong calling the model: {error}")
 
 
 if __name__ == "__main__":
